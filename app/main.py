@@ -116,6 +116,7 @@ class ItemIn(BaseModel):
     tags: list[str] | None = None
     collections: list[int] | None = None
     to_read: bool | None = None   # on the reading list
+    favorite: bool | None = None  # one of your favourites
 
 
 class ImportIn(BaseModel):
@@ -275,12 +276,12 @@ def me():
 def list_items(conn: Conn, q: str | None = None, collection: int | None = None,
                tag: str | None = None, unfiled: bool = False, sort: str = "year",
                subcollections: bool = False, to_read: bool = False, venue: str | None = None,
-               trash: bool = False, mine: bool = False):
+               trash: bool = False, mine: bool = False, favorite: bool = False):
     if trash:
         purge_expired_trash(conn)
     return db.list_items(conn, q=q, collection_id=collection, tag=tag, unfiled=unfiled, sort=sort,
                          subcollections=subcollections, to_read=to_read, venue=venue, trash=trash,
-                         mine=mine)
+                         mine=mine, favorite=favorite)
 
 
 @app.get("/api/journals", dependencies=[Auth])
@@ -311,11 +312,13 @@ def create_item(body: ItemIn, conn: Conn):
     data = body.model_dump(exclude_none=True)
     tags, cols = data.pop("tags", None), data.pop("collections", None)
     data.pop("citekey", None)
-    to_read = data.pop("to_read", False)
+    to_read, favorite = data.pop("to_read", False), data.pop("favorite", False)
     item_id = db.create_item(conn, data, tags=tags, collection_ids=cols)
     if to_read:
         db.set_to_read(conn, item_id, True)
-        conn.commit()
+    if favorite:
+        db.set_favorite(conn, item_id, True)
+    conn.commit()
     return db.get_item(conn, item_id)
 
 

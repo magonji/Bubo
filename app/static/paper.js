@@ -85,6 +85,7 @@ function createPaperView(root, mode) {
       i.url && !i.doi && ["Website", `<a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.url.replace(/^https?:\/\//, "").slice(0, 40))}</a>`],
       ["Added", date(i.added_at)],
       i.to_read_at && ["Reading list", `Since ${date(i.to_read_at)}`],
+      i.favorite_at && ["Favourite", `Since ${date(i.favorite_at)}`],
       ["PDF", i.has_file ? `Attached${i.file_size ? ` · ${fmtSize(i.file_size)}` : ""}` : "Not attached"],
       ...i.supplementary.map((s, n) => [n ? "" : "Supplementary",
         `<a href="/api/supplementary/${s.id}/file" target="_blank" rel="noopener">${esc(s.name)}</a>
@@ -112,7 +113,9 @@ function createPaperView(root, mode) {
         </div>
       </div>`;
     const toread = `<button type="button" class="pv-icon${i.to_read ? " on" : ""}" data-act="toread" aria-pressed="${i.to_read}"
-      aria-label="${i.to_read ? "On your reading list" : "Add to reading list"}" title="${i.to_read ? "On your reading list: click to remove" : "Add to reading list"}">${icon("bookmark")}</button>`;
+      aria-label="${i.to_read ? "On your reading list" : "Add to reading list"}" title="${i.to_read ? "On your reading list: click to remove" : "Add to reading list"}">${icon("bookmark")}</button>` +
+      `<button type="button" class="pv-icon pv-fav${i.favorite ? " on" : ""}" data-act="favorite" aria-pressed="${i.favorite}"
+      aria-label="${i.favorite ? "A favourite" : "Mark as a favourite"}" title="${i.favorite ? "A favourite: click to remove" : "Mark as a favourite"}">${icon("star")}</button>`;
     const bar = pane
       ? `<div class="pv-bar"><span class="pv-bar-title">${esc(TYPES[i.item_type] || "")}</span>${toread}${menu}</div>`
       : `<div class="pv-bar"><button type="button" class="pv-back" aria-label="Back to ${esc(back)}">${icon("chevron-left")}<span>${esc(back)}</span></button>${toread}${menu}</div>`;
@@ -312,6 +315,7 @@ function createPaperView(root, mode) {
     switch (act) {
       case "more": return toggleMenu();
       case "toread": return setToRead([i.id], !i.to_read);
+      case "favorite": return setFavorite([i.id], !i.favorite);
       case "open": return openViewer(i);
       case "delete": case "restore":
         // On a phone, the paper screen closes: the paper has left the list it was opened from.

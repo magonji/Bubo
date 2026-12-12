@@ -14,6 +14,7 @@ const ICONS = {
   library: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 5.2l3.4-.9 3.1 15-3.4.9z"/>',
   inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/>',
   bookmark: '<path d="M6 4h12v17l-6-4.2L6 21z"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.75 1-5.8L3.5 9.7l5.9-.9z"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
   user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>',
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c2.6-.4 4.8 1.1 5.5 4.3"/>',
@@ -223,6 +224,7 @@ async function loadItems() {
   }
   if (state.view.type === "unfiled") p.set("unfiled", "true");
   if (state.view.type === "toread") p.set("to_read", "true");
+  if (state.view.type === "favorites") p.set("favorite", "true");
   if (state.view.type === "mine") p.set("mine", "true");
   if (state.view.type === "tag") p.set("tag", state.view.name);
   if (state.view.type === "journal") { p.set("venue", state.view.name); await ensureJournalsList(); }
@@ -261,6 +263,7 @@ function renderSidebar() {
   $("#count-all").textContent = counts.all || "";
   $("#count-unfiled").textContent = counts.unfiled || "";
   $("#count-toread").textContent = counts.to_read || "";
+  $("#count-favorites").textContent = counts.favorites || "";
   $("#count-journals").textContent = counts.journals || "";
   $("#count-trash").textContent = counts.trash || "";
   $("#count-mine").textContent = counts.mine || "";
@@ -369,22 +372,33 @@ async function setToRead(ids, on) {
   } catch (err) { toast(err.message, true); }
 }
 
-const toReadEntry = $("#side-toread");
+async function setFavorite(ids, on) {
+  try {
+    await Promise.all(ids.map((id) => api(`/api/items/${id}`, { method: "PATCH", json: { favorite: on } })));
+    toast(on ? (ids.length > 1 ? "Added to your favourites" : "Marked as a favourite") : "Removed from your favourites");
+    refresh();
+  } catch (err) { toast(err.message, true); }
+}
+
+// The reading list and Favourites in the sidebar take papers dropped on them.
 const isItemDrag = (e) => [...(e.dataTransfer?.types || [])].includes("text/x-bubo-item");
-toReadEntry.addEventListener("dragover", (e) => {
-  if (!isItemDrag(e)) return;
-  e.preventDefault();
-  toReadEntry.classList.add("drop-target");
-});
-toReadEntry.addEventListener("dragleave", () => toReadEntry.classList.remove("drop-target"));
-toReadEntry.addEventListener("drop", (e) => {
-  toReadEntry.classList.toggle("drop-target", false);
-  const ids = draggedItemIds(e);
-  if (!ids.length) return;
-  e.preventDefault();
-  e.stopPropagation();
-  setToRead(ids, true);
-});
+for (const [entry, add] of [[$("#side-toread"), (ids) => setToRead(ids, true)],
+                            [$("#side-favorites"), (ids) => setFavorite(ids, true)]]) {
+  entry.addEventListener("dragover", (e) => {
+    if (!isItemDrag(e)) return;
+    e.preventDefault();
+    entry.classList.add("drop-target");
+  });
+  entry.addEventListener("dragleave", () => entry.classList.remove("drop-target"));
+  entry.addEventListener("drop", (e) => {
+    entry.classList.toggle("drop-target", false);
+    const ids = draggedItemIds(e);
+    if (!ids.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    add(ids);
+  });
+}
 
 // Items dragged from the list: several when the drag starts on a selected row.
 function draggedItemIds(e) {
@@ -583,7 +597,7 @@ function authorsShort(a) {
 
 function sectionTitle() {
   const v = state.view;
-  return { all: "My library", unfiled: "Unfiled items", toread: "Reading list", mine: "My papers",
+  return { all: "My library", unfiled: "Unfiled items", toread: "Reading list", favorites: "Favourites", mine: "My papers",
     collection: v.name, tag: `Tag: ${v.name}`, radar: "Radar", person: v.name, people: "People",
     journals: "Journals", journal: v.name, trash: "Trash", home: "Home" }[v.type];
 }
@@ -603,6 +617,7 @@ function venueLabel(i) {
 
 const COLUMNS = {
   status: { head: () => icon("bookmark"), title: "Reading list", width: "34px", icon: true },
+  fav: { head: () => icon("star"), title: "Favourites", width: "30px", icon: true },
   title: { head: () => "Title", sort: "title" },
   authors: { head: () => "Authors", sort: "authors", width: "15%" },
   year: { head: () => "Year", sort: "year", width: "58px" },
@@ -613,8 +628,8 @@ const COLUMNS = {
   pdf: { head: () => icon("file"), title: "PDF", width: "34px", icon: true },
 };
 const LAYOUTS = {
-  comfortable: ["status", "title", "year", "added", "notes", "pdf"],
-  compact: ["status", "title", "authors", "year", "venue", "added", "notes", "pdf"],
+  comfortable: ["status", "fav", "title", "year", "added", "notes", "pdf"],
+  compact: ["status", "fav", "title", "authors", "year", "venue", "added", "notes", "pdf"],
 };
 // The table's columns: in My papers, citations instead of the date added.
 function tableColumns() {
@@ -646,6 +661,9 @@ function cell(c, i) {
     case "status":
       return `<td class="col-status icon-col status" title="${i.to_read ? "On your reading list: click to remove" : "Add to reading list"}">${
         i.to_read ? icon("bookmark-check") : `<span class="off">${icon("bookmark")}</span>`}</td>`;
+    case "fav":
+      return `<td class="col-fav icon-col fav${i.favorite ? " on" : ""}" title="${i.favorite ? "A favourite: click to remove" : "Mark as a favourite"}">${
+        i.favorite ? icon("star") : `<span class="off">${icon("star")}</span>`}</td>`;
     case "title":
       if (state.density === "comfortable") {
         const meta = [authors && `<span title="${esc(fullAuthors(i.authors))}">${esc(authors)}</span>`, venue && esc(venue)]
@@ -802,19 +820,23 @@ function cardHTML(i, mode = cardMode(), gid = null) {
   const sel = state.selectedIds.has(i.id) ? " selected" : "";
   const title = esc(i.title) || "(untitled)";
   const snippet = i.match ? `<div class="c-snippet">${highlight(i.match.snippet)}</div>` : "";
-  const onList = i.to_read ? `<span class="sr-only">, on your reading list</span>` : "";
+  const onList = (i.to_read ? `<span class="sr-only">, on your reading list</span>` : "") +
+    (i.favorite ? `<span class="sr-only">, a favourite</span>` : "");
   if (mode === "list") {
     const meta = [authors, i.venue_short || i.venue, i.year, cited].filter(Boolean).join(" · ");
     return `<a class="m-row${sel}" href="/paper/${i.id}" data-id="${i.id}"${desk}>
       <div class="thumb thumb-sm">${thumbHTML(i)}</div>
       <div class="r-text"><div class="c-title">${title}${onList}</div>
         <div class="c-meta">${esc(meta)}</div>${snippet}</div>
+      ${i.favorite ? `<span class="r-mark r-fav" aria-hidden="true">${icon("star")}</span>` : ""}
       ${i.to_read ? `<span class="r-mark" aria-hidden="true">${icon("bookmark")}</span>` : ""}
     </a>`;
   }
   return `<a class="card${sel}" href="/paper/${i.id}" data-id="${i.id}"${desk}>
     <div class="thumb">${thumbHTML(i)}
-      ${i.to_read ? `<span class="badge badge-tl" aria-hidden="true">${icon("bookmark")}</span>` : ""}
+      ${i.to_read || i.favorite ? `<span class="badge-row" aria-hidden="true">${
+        i.to_read ? `<span class="badge badge-tl">${icon("bookmark")}</span>` : ""}${
+        i.favorite ? `<span class="badge badge-tl badge-fav">${icon("star")}</span>` : ""}</span>` : ""}
       ${i.has_file ? `<span class="badge badge-br" aria-hidden="true">PDF</span>` : ""}
     </div>
     <div class="c-title">${title}${onList}</div>
@@ -967,6 +989,7 @@ $("#items").addEventListener("click", (e) => {
   const item = state.items.find((i) => i.id === Number(tr.dataset.id));
   if (!item) return;
   if (e.target.closest("td.status")) return setToRead([item.id], !item.to_read);
+  if (e.target.closest("td.fav")) return setFavorite([item.id], !item.favorite);
   if (e.target.closest("td.pdf") && !(e.shiftKey || e.metaKey || e.ctrlKey)) {
     return item.has_file ? openViewer(item) : findPdf(item);
   }
@@ -1019,7 +1042,7 @@ $("#items").addEventListener("mouseover", (e) => {
   if (id) $$(`#items tr[data-id="${id}"]`).forEach((tr) => tr.classList.add("hover"));
 });
 $("#items").addEventListener("mouseleave", () => $$("#items tr.hover").forEach((tr) => tr.classList.remove("hover")));
-// Papers (rows or cards) can be dragged onto a collection or the reading list.
+// Papers (rows or cards) can be dragged onto a collection, the reading list or Favourites.
 function dragItems(e) {
   const el = e.target.closest("[data-id]");
   if (!el) return;
@@ -1330,6 +1353,8 @@ function renderEditForm(item) {
         item.has_file && item.annotation_count && ["annotated", "download", "Download with annotations"],
         item.to_read ? ["toread", "bookmark-check", "On your reading list: click to remove", "on"]
                      : ["toread", "bookmark", "Add to reading list"],
+        item.favorite ? ["favorite", "star", "A favourite: click to remove", "on fav"]
+                      : ["favorite", "star", "Mark as a favourite"],
         ["cite", "quote", "Copy citation"],
         ["bib", "braces", "Copy BibTeX"],
         ["refresh", "refresh", item.doi || item.arxiv_id ? "Refresh metadata" : "Find metadata online"],
@@ -1426,13 +1451,16 @@ function renderMulti() {
   const ids = [...state.selectedIds];
   const items = state.items.filter((i) => state.selectedIds.has(i.id));
   const onList = items.filter((i) => i.to_read).length;
+  const favs = items.filter((i) => i.favorite).length;
   $("#detail").innerHTML = `<div class="multi">
     <h2>${ids.length} papers selected</h2>
-    <div class="muted">Drag them onto a collection or the reading list, or use the actions below.
+    <div class="muted">Drag them onto a collection, the reading list or Favourites, or use the actions below.
       Shift-click selects a range; ${IS_MAC ? "⌘" : "Ctrl"}-click adds or removes one.</div>
     <div class="actions">
       ${onList < items.length ? `<button type="button" data-bulk="toread">${icon("bookmark")} Add to reading list</button>` : ""}
       ${onList ? `<button type="button" data-bulk="unread">${icon("bookmark-check")} Remove from reading list</button>` : ""}
+      ${favs < items.length ? `<button type="button" data-bulk="fav">${icon("star")} Add to favourites</button>` : ""}
+      ${favs ? `<button type="button" data-bulk="unfav">${icon("star")} Remove from favourites</button>` : ""}
       ${state.collections.length ? `<div class="row"><select id="bulk-collection" aria-label="Collection">${
         collectionSelectOptions(null).replace("No collection", "Choose a collection…")}</select>
         <button type="button" data-bulk="collect">${icon("folder")} Add</button></div>` : ""}
@@ -1450,6 +1478,7 @@ function renderMulti() {
     if (!action) return;
     try {
       if (action === "toread" || action === "unread") await setToRead(ids, action === "toread");
+      else if (action === "fav" || action === "unfav") await setFavorite(ids, action === "fav");
       else if (action === "collect") {
         const cid = Number($("#bulk-collection").value);
         if (!cid) return toast("Choose a collection first", true);
@@ -1496,6 +1525,8 @@ async function itemAction(action, item) {
       input.click();
     } else if (action === "toread") {
       await setToRead([item.id], !item.to_read);
+    } else if (action === "favorite") {
+      await setFavorite([item.id], !item.favorite);
     } else if (action === "cite") {
       const c = await api(`/api/items/${item.id}/citation`);
       await copyRich(c.text, c.html);

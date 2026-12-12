@@ -504,7 +504,7 @@ def test_reading_list(client):
     b = client.post("/api/items", json={"title": "Already read"}).json()
     assert a["to_read"] and a["to_read_at"] and not b["to_read"]
     assert [i["title"] for i in client.get("/api/items", params={"to_read": True}).json()] == ["Later"]
-    assert client.get("/api/library-counts").json() == {"all": 2, "unfiled": 2, "to_read": 1, "journals": 0, "trash": 0,
+    assert client.get("/api/library-counts").json() == {"all": 2, "unfiled": 2, "to_read": 1, "favorites": 0, "journals": 0, "trash": 0,
                                                        "mine": 0, "me": None}
 
     # Adding again keeps the original date; removing takes it off the list.
@@ -1566,3 +1566,15 @@ def test_your_citations_and_publications_not_in_the_library(client, monkeypatch)
     client.post(f"/api/people/{ada}/me", json={"on": False})
     assert client.get("/api/my-papers").json() == {"person": None}
     assert client.get("/api/home").json()["citations"] == []
+
+
+def test_favourites(client):
+    login(client)
+    a = client.post("/api/items", json={"title": "A favourite", "favorite": True}).json()
+    b = client.post("/api/items", json={"title": "Another paper"}).json()
+    assert a["favorite"] and a["favorite_at"] and not b["favorite"]
+    assert [i["id"] for i in client.get("/api/items", params={"favorite": "true"}).json()] == [a["id"]]
+    client.patch(f"/api/items/{b['id']}", json={"favorite": True})
+    assert client.get("/api/library-counts").json()["favorites"] == 2
+    client.patch(f"/api/items/{a['id']}", json={"favorite": False})
+    assert [i["id"] for i in client.get("/api/items", params={"favorite": "true"}).json()] == [b["id"]]

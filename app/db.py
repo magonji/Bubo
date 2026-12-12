@@ -252,6 +252,7 @@ def init_db() -> None:
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(items)")}
     for column, kind in [
         ("to_read_at", "TEXT"),           # when it was put on the reading list (NULL: not on it)
+        ("favorite_at", "TEXT"),          # when it was marked as a favourite (NULL: not one)
         ("venue_short", "TEXT"),          # abbreviated journal name, e.g. "Nat. Commun."
         ("figures_status", "TEXT"),       # NULL | pending | done | none | error
         ("figures_hash", "TEXT"),         # hash of the PDF the figures come from
@@ -373,6 +374,7 @@ def _row_to_item(row: sqlite3.Row, tags: list[str], collections: list[int],
     item = dict(row)
     item["annotation_count"] = item.pop("annotation_count", 0) or 0
     item["to_read"] = bool(item.get("to_read_at"))
+    item["favorite"] = bool(item.get("favorite_at"))
     item["authors"] = json.loads(item["authors"] or "[]")
     file_name = item.pop("file_name")
     item["has_file"] = bool(file_name)
@@ -457,7 +459,7 @@ def list_items(conn, q: str | None = None, collection_id: int | None = None,
                tag: str | None = None, unfiled: bool = False, sort: str = "year",
                ids: list[int] | None = None, subcollections: bool = False,
                to_read: bool = False, venue: str | None = None, trash: bool = False,
-               mine: bool = False) -> list[dict]:
+               mine: bool = False, favorite: bool = False) -> list[dict]:
     # Papers in the trash are listed only in the trash.
     where, params = [f"i.deleted_at IS {'NOT ' if trash else ''}NULL"], []
     if venue:
@@ -482,6 +484,8 @@ def list_items(conn, q: str | None = None, collection_id: int | None = None,
         where.append("i.id NOT IN (SELECT item_id FROM item_collections)")
     if to_read:
         where.append("i.to_read_at IS NOT NULL")
+    if favorite:
+        where.append("i.favorite_at IS NOT NULL")
     if mine:
         # Your own papers: those you are an author of (people.set_me).
         where.append(f"i.id IN ({MINE_SQL})")
@@ -651,6 +655,8 @@ def update_item(conn, item_id: int, changes: dict) -> None:
         set_collections(conn, item_id, changes["collections"] or [])
     if "to_read" in changes:
         set_to_read(conn, item_id, bool(changes["to_read"]))
+    if "favorite" in changes:
+        set_favorite(conn, item_id, bool(changes["favorite"]))
     reindex(conn, item_id)
     if "authors" in data:
         authors.link_item(conn, item_id)
@@ -1000,17 +1006,27 @@ def set_to_read(conn, item_id: int, on: bool) -> None:
         conn.execute("UPDATE items SET to_read_at = NULL WHERE id = ?", (item_id,))
 
 
+def set_favorite(conn, item_id: int, on: bool) -> None:
+    if on:  # keep the original date if it is already a favourite
+        conn.execute("UPDATE items SET favorite_at = COALESCE(favorite_at, ?) WHERE id = ?",
+                     (now(), item_id))
+    else:
+        conn.execute("UPDATE items SET favorite_at = NULL WHERE id = ?", (item_id,))
+
+
 def library_counts(conn) -> dict:
     row = conn.execute(
         "SELECT COUNT(*) AS all_items, "
         "SUM(id NOT IN (SELECT item_id FROM item_collections)) AS unfiled, "
         "SUM(to_read_at IS NOT NULL) AS to_read, "
+        "SUM(favorite_at IS NOT NULL) AS favorites, "
         f"COUNT(DISTINCT CASE WHEN trim(venue) != '' THEN {venue_key_sql()} END) AS journals "
         "FROM items WHERE deleted_at IS NULL").fetchone()
     trash = conn.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NOT NULL").fetchone()[0]
     me = conn.execute("SELECT id, name FROM people WHERE is_me = 1").fetchone()
     mine = conn.execute(f"SELECT COUNT(*) FROM items WHERE deleted_at IS NULL AND id IN ({MINE_SQL})").fetchone()[0]
     return {"all": row["all_items"], "unfiled": row["unfiled"] or 0, "to_read": row["to_read"] or 0,
+            "favorites": row["favorites"] or 0,
             "journals": row["journals"] or 0, "trash": trash, "mine": mine,
             "me": {"id": me["id"], "name": me["name"]} if me else None}
 
