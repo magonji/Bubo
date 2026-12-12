@@ -146,6 +146,17 @@ def test_unidentified_pdf_falls_back(client):
     assert client.get(f"/api/items/{res['id']}").json()["title"]
 
 
+def test_upload_with_chosen_item_type(client):
+    login(client)
+    data = make_pdf("My doctoral thesis")
+    res = client.post("/api/items/upload", data={"item_type": "phdthesis"},
+                      files=[("files", ("thesis.pdf", data, "application/pdf"))]).json()["results"][0]
+    assert client.get(f"/api/items/{res['id']}").json()["item_type"] == "phdthesis"
+    r = client.post("/api/items/upload", data={"item_type": "poem"},
+                    files=[("files", ("x.pdf", make_pdf("Other"), "application/pdf"))])
+    assert r.status_code == 422
+
+
 def test_arxiv_stamp_preferred_over_reference_doi(client, monkeypatch):
     login(client)
     seen = []

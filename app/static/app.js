@@ -1819,7 +1819,7 @@ function addUploadFiles(fileList) {
     const pdf = isPdf(file);
     // Anything that is not a PDF can only be supplementary material.
     const entry = { key: ++upload.seq, file, pdf, role: !pdf || looksLikeSI(file.name) ? "si" : "paper",
-                    siFor: null, status: file.size ? "ready" : "invalid", progress: 0 };
+                    itemType: null, siFor: null, status: file.size ? "ready" : "invalid", progress: 0 };
     upload.entries.push(entry);
     added.push(entry);
   }
@@ -1840,7 +1840,10 @@ const uploadable = (x) => x.status === "ready" && (x.role === "paper" || !!x.siF
 
 function setUploadRole(entry, value) {
   entry.picking = false;
-  if (value === "paper") { entry.role = "paper"; entry.siFor = null; }
+  if (value === "paper" || value.startsWith("type:")) {
+    entry.role = "paper"; entry.siFor = null;
+    entry.itemType = value === "paper" ? null : value.slice(5);  // null: from the metadata
+  }
   else if (value === "pick") { entry.role = "si"; entry.picking = true; loadUploadLibrary(); }
   else { entry.role = "si"; entry.siFor = value || null; }
   renderUploadList();
@@ -1867,19 +1870,26 @@ function pickUploadPaper(entry, label) {
 
 function roleSelect(x, i) {
   const short = (s) => (s.length > 60 ? s.slice(0, 57) + "…" : s);
-  const options = [];
-  if (x.pdf) options.push(["paper", "Paper"]);
-  for (const p of uploadPapers()) if (p !== x) options.push([`batch:${p.key}`, `Supplementary information for ${short(p.file.name)}`]);
-  if (upload.context) options.push([`item:${upload.context.id}`, `Supplementary information for “${short(upload.context.title || "(untitled)")}”`]);
-  if (x.siFor?.startsWith("item:") && !options.some(([v]) => v === x.siFor)) {
-    options.push([x.siFor, `Supplementary information for “${short(x.siTitle || "a paper")}”`]);
+  // A PDF can be a paper whose type comes from its metadata, a document of a given type,
+  // or supplementary information for a paper.
+  const types = x.pdf ? [["paper", "Paper (detect its type)"],
+    ...Object.entries(TYPES).map(([k, v]) => [`type:${k}`, v])] : [];
+  const si = [];
+  for (const p of uploadPapers()) if (p !== x) si.push([`batch:${p.key}`, `Supplementary information for ${short(p.file.name)}`]);
+  if (upload.context) si.push([`item:${upload.context.id}`, `Supplementary information for “${short(upload.context.title || "(untitled)")}”`]);
+  if (x.siFor?.startsWith("item:") && !si.some(([v]) => v === x.siFor)) {
+    si.push([x.siFor, `Supplementary information for “${short(x.siTitle || "a paper")}”`]);
   }
-  options.push(["pick", "Supplementary information for another paper…"]);
-  const value = x.picking ? "pick" : x.role === "paper" ? "paper" : x.siFor || "";
+  si.push(["pick", "Supplementary information for another paper…"]);
+  const value = x.picking ? "pick"
+    : x.role === "paper" ? (x.itemType ? `type:${x.itemType}` : "paper") : x.siFor || "";
+  const opts = (list) => list.map(([v, label]) =>
+    `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(label)}</option>`).join("");
   return `<div class="upload-role">
     <select aria-label="What ${esc(x.file.name)} is">
       ${value === "" ? `<option value="" selected disabled>Supplementary information for…</option>` : ""}
-      ${options.map(([v, label]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(label)}</option>`).join("")}
+      ${types.length ? `${opts(types.slice(0, 1))}<optgroup label="Document type">${opts(types.slice(1))}</optgroup>
+        <optgroup label="Supplementary information">${opts(si)}</optgroup>` : opts(si)}
     </select>
     ${x.picking ? `<input class="upload-pick" list="upload-papers" placeholder="Type to find the paper in your library"
       aria-label="Paper these supplementary files belong to" autocomplete="off">` : ""}
@@ -1890,7 +1900,8 @@ function uploadStatus(x) {
   switch (x.status) {
     case "ready":
       if (x.role === "si" && !x.siFor) return ["err", "Choose its paper"];
-      return ["", x.role === "si" ? "Ready (SI)" : "Ready"];
+      if (x.role === "si") return ["", "Ready (SI)"];
+      return ["", x.itemType ? `Ready (${TYPES[x.itemType]})` : "Ready"];
     case "invalid": return ["err", "Empty file"];
     case "si-added": return ["ok", "Added as supplementary information"];
     case "si-duplicate": return ["warn", "Already attached to that paper"];
@@ -1979,6 +1990,7 @@ function uploadOne(entry, collectionId, toRead) {
   fd.append("files", entry.file);
   if (collectionId != null) fd.append("collection_id", collectionId);
   if (toRead) fd.append("to_read", "true");
+  if (entry.itemType) fd.append("item_type", entry.itemType);
   return sendFile(entry, "/api/items/upload", fd, (res) => {
     const r = res.results[0];
     Object.assign(entry, { status: r.status, identified: r.identified, message: r.message, itemId: r.id });

@@ -374,8 +374,13 @@ def empty_trash(conn: Conn):
 
 @app.post("/api/items/upload", dependencies=[Auth])
 def upload(conn: Conn, files: list[UploadFile] = File(...),
-           collection_id: int | None = Form(None), to_read: bool = Form(False)):
-    results = _upload(conn, files, collection_id)
+           collection_id: int | None = Form(None), to_read: bool = Form(False),
+           item_type: str | None = Form(None)):
+    """Add PDFs as new items. `item_type`, when given, is the kind of document the person
+    said they are (a book, a thesis...) and wins over the one found in the metadata."""
+    if item_type is not None and item_type not in db.ITEM_TYPES:
+        raise HTTPException(422, f"Unknown item type: {item_type}")
+    results = _upload(conn, files, collection_id, item_type)
     if to_read:  # new papers, and ones already in the library, go on the reading list
         _put_on_reading_list(conn, [r["id"] for r in results if r.get("id")])
     return {"results": results}
@@ -387,7 +392,8 @@ def _put_on_reading_list(conn, item_ids: list[int]) -> None:
     conn.commit()
 
 
-def _upload(conn, files: list[UploadFile], collection_id: int | None) -> list[dict]:
+def _upload(conn, files: list[UploadFile], collection_id: int | None,
+            item_type: str | None = None) -> list[dict]:
     results = []
     for f in files:
         data = f.file.read()
@@ -403,6 +409,8 @@ def _upload(conn, files: list[UploadFile], collection_id: int | None) -> list[di
         meta = metadata.identify_pdf(info, filename=name)
         identified = meta is not None
         meta = meta or metadata.fallback_meta(info, name)
+        if item_type:
+            meta["item_type"] = item_type
         dup = db.find_duplicate(conn, doi=meta.get("doi"), arxiv_id=meta.get("arxiv_id"))
         if dup:
             existing = db.get_item(conn, dup)
