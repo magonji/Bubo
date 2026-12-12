@@ -1930,8 +1930,6 @@ function openUploadDialog(files = [], collectionId = currentCollection()) {
     <datalist id="upload-papers"></datalist>
     <div class="field upload-target"><label for="upload-collection">Add to collection</label>
       <select id="upload-collection">${collectionSelectOptions(collectionId)}</select></div>
-    <label class="upload-toread" title="The default can be changed in Settings"><input type="checkbox" class="switch" role="switch" id="upload-toread"
-      ${state.settings.new_items_to_read ? "checked" : ""}> Add to reading list</label>
     <div class="upload-summary muted" id="upload-summary"></div>
     <div class="dialog-buttons">
       <button type="button" id="upload-manual" class="dialog-left" title="Create an empty entry in the chosen collection and fill it in yourself">
@@ -1969,6 +1967,8 @@ function openUploadDialog(files = [], collectionId = currentCollection()) {
     if (e.target.closest(".upload-remove") && !upload.busy) {
       upload.entries = upload.entries.filter((x) => x !== entry);
       renderUploadList();
+    } else if (e.target.closest(".upload-read")) {
+      toggleUploadToRead(entry);
     } else if (e.target.closest(".upload-show") && entry.itemId) {
       dlg.close();
       showItem(entry.itemId);
@@ -1998,9 +1998,8 @@ function openUploadDialog(files = [], collectionId = currentCollection()) {
   });
   $("#upload-manual").addEventListener("click", () => {
     const cid = $("#upload-collection").value ? Number($("#upload-collection").value) : null;
-    const toRead = $("#upload-toread").checked;
     dlg.close();
-    addManualEntry(cid, toRead);
+    addManualEntry(cid, !!state.settings.new_items_to_read);
   });
   $("#upload-start").addEventListener("click", startUpload);
   dlg.addEventListener("cancel", (e) => { if (upload.busy) e.preventDefault(); });
@@ -2013,13 +2012,18 @@ function openUploadDialog(files = [], collectionId = currentCollection()) {
 // Identifiers typed in the dialog join the same list as the PDFs, with their own status.
 async function addByIdentifier(identifier) {
   if (upload.done) { upload.entries = []; upload.done = false; }
-  const entry = { ident: identifier, kind: identifierKind(identifier, { bareNumbers: true }) || "URL", status: "processing" };
+  const entry = { ident: identifier, kind: identifierKind(identifier, { bareNumbers: true }) || "URL", status: "processing",
+                  toRead: !!state.settings.new_items_to_read };
   upload.entries.push(entry);
   renderUploadList();
   const cid = $("#upload-collection").value ? Number($("#upload-collection").value) : null;
   try {
-    const r = await api("/api/items/import", { json: { identifier, collection_id: cid, to_read: $("#upload-toread").checked } });
+    const sent = entry.toRead;
+    const r = await api("/api/items/import", { json: { identifier, collection_id: cid, to_read: sent } });
     Object.assign(entry, { status: r.status, identified: true, itemId: r.item.id, title: r.item.title, hasFile: r.item.has_file });
+    // Changed while the metadata was being looked up: apply it now.
+    if (entry.toRead !== sent) await setUploadToRead(entry, entry.toRead);
+    else entry.toRead = r.item.to_read;
     refresh();
   } catch (err) {
     Object.assign(entry, { status: "error", message: err.message });
@@ -2039,7 +2043,7 @@ function addUploadFiles(fileList) {
     const pdf = isPdf(file);
     // Anything that is not a PDF can only be supplementary material.
     const entry = { key: ++upload.seq, file, pdf, role: !pdf || looksLikeSI(file.name) ? "si" : "paper",
-                    itemType: null, siFor: null, status: file.size ? "ready" : "invalid", progress: 0 };
+                    itemType: null, siFor: null, toRead: !!state.settings.new_items_to_read, status: file.size ? "ready" : "invalid", progress: 0 };
     upload.entries.push(entry);
     added.push(entry);
   }
@@ -2116,6 +2120,37 @@ function roleSelect(x, i) {
   </div>`;
 }
 
+// Each paper has its own reading-list bookmark: before it is added it says whether it will
+// go on the list (the default comes from Settings); once added, it changes the paper itself.
+const ADDED = ["created", "attached", "duplicate"];
+function readToggle(x) {
+  const paper = x.ident ? x.status !== "error" : x.role === "paper" && (x.status === "ready" || ADDED.includes(x.status));
+  if (!paper) return "<span></span>";
+  const busy = x.status === "processing" && !x.ident || x.status === "uploading" || x.savingRead;
+  const label = x.toRead ? "Goes on the reading list: click to leave it off" : "Add to the reading list";
+  return `<button type="button" class="upload-read${x.toRead ? " on" : ""}" aria-pressed="${!!x.toRead}"
+    title="${ADDED.includes(x.status) ? (x.toRead ? "On your reading list: click to remove" : "Add to reading list") : label}"
+    aria-label="Reading list" ${busy ? "disabled" : ""}>${icon(x.toRead ? "bookmark-check" : "bookmark")}</button>`;
+}
+
+async function setUploadToRead(entry, on) {
+  entry.savingRead = true;
+  renderUploadList();
+  try {
+    await api(`/api/items/${entry.itemId}`, { method: "PATCH", json: { to_read: on } });
+    entry.toRead = on;
+    refresh();
+  } catch (err) { toast(err.message, true); }
+  entry.savingRead = false;
+  renderUploadList();
+}
+
+function toggleUploadToRead(entry) {
+  if (entry.itemId && ADDED.includes(entry.status)) return setUploadToRead(entry, !entry.toRead);
+  entry.toRead = !entry.toRead;
+  renderUploadList();
+}
+
 function uploadStatus(x) {
   switch (x.status) {
     case "ready":
@@ -2156,6 +2191,7 @@ function renderUploadList() {
       ${icon(x.file ? "file" : "plus")}${name}
       <span class="size muted">${x.file ? fmtSize(x.file.size) : esc(x.kind)}</span>
       <span class="status ${cls}">${text}</span>
+      ${readToggle(x)}
       ${removable ? `<button type="button" class="upload-remove" title="Remove from list" aria-label="Remove ${esc(x.file.name)}">${icon("x")}</button>` : "<span></span>"}
       ${x.file && x.status === "ready" && !upload.busy ? roleSelect(x, i) : ""}
       ${x.status === "uploading" ? `<div class="progress"><span style="width:${Math.round(x.progress * 100)}%"></span></div>` : ""}
@@ -2174,7 +2210,6 @@ function renderUploadList() {
   $("#upload-close").disabled = upload.busy;
   $("#upload-collection").disabled = upload.busy || upload.done;
   $("#upload-manual").disabled = upload.busy;
-  $("#upload-toread").disabled = upload.busy || upload.done;
   $("#dropzone").classList.toggle("disabled", upload.busy);
 }
 
@@ -2205,11 +2240,11 @@ function sendFile(entry, url, fd, done) {
   });
 }
 
-function uploadOne(entry, collectionId, toRead) {
+function uploadOne(entry, collectionId) {
   const fd = new FormData();
   fd.append("files", entry.file);
   if (collectionId != null) fd.append("collection_id", collectionId);
-  if (toRead) fd.append("to_read", "true");
+  if (entry.toRead) fd.append("to_read", "true");
   if (entry.itemType) fd.append("item_type", entry.itemType);
   return sendFile(entry, "/api/items/upload", fd, (res) => {
     const r = res.results[0];
@@ -2240,12 +2275,11 @@ async function startUpload() {
   const cid = $("#upload-collection").value ? Number($("#upload-collection").value) : null;
   upload.busy = true;
   renderUploadList();
-  const toRead = $("#upload-toread").checked;
   const run = async (queue, send, workers) => {
     const worker = async () => { while (queue.length) await send(queue.shift()); };
     await Promise.all(Array.from({ length: workers }, worker));
   };
-  await run(ready.filter((x) => x.role === "paper"), (x) => uploadOne(x, cid, toRead), UPLOAD_CONCURRENCY);
+  await run(ready.filter((x) => x.role === "paper"), (x) => uploadOne(x, cid), UPLOAD_CONCURRENCY);
   // One at a time, so that "SI", "SI 2"... follow the order of the list.
   await run(ready.filter((x) => x.role === "si"), uploadSupplementary, 1);
   upload.busy = false;

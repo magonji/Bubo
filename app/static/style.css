@@ -440,7 +440,6 @@ input.switch:checked::before { transform: translateX(14px); }
 input.switch:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 input.switch:disabled { opacity: .5; cursor: default; }
 .settings-check input.switch { margin-top: 0; }
-.upload-toread { gap: 8px; }
 
 /* Main menu */
 .menu-wrap { position: relative; }
@@ -530,7 +529,7 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .upload-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 38vh; overflow-y: auto; }
 .upload-list:empty { display: none; }
 .upload-list li {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto 22px; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto 26px 22px; gap: 8px; align-items: center;
   padding: 7px 2px; border-bottom: 1px solid var(--border); font-size: 13px;
 }
 .upload-list li > .icon { color: var(--muted); }
@@ -542,6 +541,10 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .upload-list .status.err { color: var(--danger); }
 .upload-show { background: none; border: none; padding: 0; color: var(--accent-strong); cursor: pointer; }
 .upload-show:hover { background: none; text-decoration: underline; }
+.upload-read { border: none; background: transparent; padding: 3px; color: var(--muted); line-height: 0; border-radius: 5px; }
+.upload-read:hover:not(:disabled) { background: var(--hover); color: var(--accent-strong); }
+.upload-read.on { color: var(--accent-strong); }
+.upload-read:disabled { opacity: .45; }
 .upload-remove { border: none; background: transparent; padding: 2px; color: var(--muted); line-height: 0; }
 .upload-list .progress { grid-column: 2 / -1; height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
 .upload-list .progress span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
@@ -560,7 +563,6 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .supp-btn:hover { background: var(--border); color: var(--text); }
 .link-btn { display: inline-flex; align-items: center; gap: 5px; border: none; background: transparent; padding: 3px 0; color: var(--accent-strong); font-size: 13px; }
 .link-btn:hover { background: transparent; text-decoration: underline; }
-.upload-toread { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; cursor: pointer; }
 .sub-toggle select { padding: 2px 6px; font-size: 12px; }
 .sub-toggle input.switch { transform: scale(.85); }
 .upload-summary { margin-top: 10px; min-height: 1em; }
