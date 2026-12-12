@@ -304,6 +304,7 @@ function renderSidebar() {
         // A collection cannot go into itself or one of its own subcollections.
         if (draggedCollection != null && isSelfOrDescendant(c.id, draggedCollection)) return;
         e.preventDefault();
+        if (drag.from != null) e.dataTransfer.dropEffect = e.shiftKey ? "copy" : "move";
         el.classList.add("drop-target");
       });
       el.addEventListener("dragleave", () => el.classList.remove("drop-target"));
@@ -317,6 +318,11 @@ function renderSidebar() {
             state.expanded.add(c.id);
             moveCollection(moved, c.id);
           }
+        } else if (ids.length && drag.from != null) {
+          // Dragged out of a subcollection's group: moved, or copied with Shift.
+          const from = drag.from;
+          endGroupDrag();
+          if (from !== c.id) fileItems(ids, c.id, { from, copy: e.shiftKey });
         } else if (ids.length) {
           await api(`/api/collections/${c.id}/items`, { json: { item_ids: ids } });
           toast(`${ids.length > 1 ? `${ids.length} papers` : "Added"} to “${c.name}”`);
@@ -669,6 +675,51 @@ function cell(c, i) {
   return "";
 }
 
+// --------------------------------------------------------------------------
+// A collection shown with its subcollections: the list is split into one group per
+// collection (the collection itself first, then its subcollections in the sidebar's
+// order), each under a heading with its name. A paper in several of them appears in each.
+// --------------------------------------------------------------------------
+function itemGroups() {
+  if (state.view.type !== "collection" || !state.settings.include_subcollections) return null;
+  const byParent = {};
+  for (const c of state.collections) (byParent[c.parent_id ?? "root"] ||= []).push(c);
+  const root = state.collections.find((c) => c.id === state.view.id);
+  if (!root || !byParent[root.id]?.length) return null;
+  const groups = [];
+  const walk = (c, path, depth) => {
+    if (depth > 50) return;
+    const items = state.items.filter((i) => i.collections.includes(c.id));
+    // The collection's own papers only when it has some; empty subcollections stay
+    // visible (somewhere to drop papers) except while searching.
+    if (items.length || (depth > 0 && !state.q)) groups.push({ id: c.id, name: c.name, path, depth, items });
+    for (const k of byParent[c.id] || []) walk(k, depth ? [...path, c.name] : [], depth + 1);
+  };
+  walk(root, [], 0);
+  return groups;
+}
+
+const GROUP_EMPTY = `<span class="muted">No papers yet. Drag papers here to move them into this subcollection.</span>`;
+
+function groupHeadHTML(g) {
+  const n = g.items.length;
+  return `<span class="g-icon">${icon("folder")}</span>
+    <span class="g-name">${g.path.map((p) => `<span class="g-parent">${esc(p)} /</span> `).join("")}<b>${
+      esc(g.depth ? g.name : `In “${g.name}”`)}</b></span>
+    <span class="g-count muted">${n ? `${n} paper${n > 1 ? "s" : ""}` : ""}</span>`;
+}
+
+// The papers in the order they are shown (grouped or not), each once: for the arrow keys
+// and Shift-click ranges.
+function displayOrder() {
+  const groups = itemGroups();
+  if (!groups) return state.items;
+  const seen = new Set(), out = [];
+  for (const g of groups) for (const i of g.items) if (!seen.has(i.id)) { seen.add(i.id); out.push(i); }
+  for (const i of state.items) if (!seen.has(i.id)) out.push(i);
+  return out;
+}
+
 function renderItems() {
   $("#view-title").textContent = viewTitle();
   $("#count").textContent = `${state.items.length} item${state.items.length === 1 ? "" : "s"}`;
@@ -687,14 +738,21 @@ function renderItems() {
   $("#empty").classList.toggle("hidden", state.items.length > 0);
   renderHead();
   const cols = tableColumns();
-  $("#items").innerHTML = state.items.map((i) => {
+  const row = (i, gid) => {
     const sel = state.selectedIds.has(i.id) ? " selected" : "";
-    return `<tr data-id="${i.id}" draggable="true" class="item-row${sel}">${cols.map((c) => cell(c, i)).join("")}</tr>${i.match ? `
-    <tr data-id="${i.id}" class="snippet-row${sel}">
+    const g = gid != null ? ` data-group="${gid}"` : "";
+    return `<tr data-id="${i.id}"${g} draggable="true" class="item-row${sel}">${cols.map((c) => cell(c, i)).join("")}</tr>${i.match ? `
+    <tr data-id="${i.id}"${g} class="snippet-row${sel}">
       <td colspan="${cols.length}"><span class="match-field">${MATCH_LABELS[i.match.field] || ""}</span>
         <span class="snippet">${highlight(i.match.snippet)}</span></td>
     </tr>` : ""}`;
-  }).join("");
+  };
+  const groups = itemGroups();
+  $("#items").innerHTML = groups
+    ? groups.map((g) => `<tr class="group-row" data-group="${g.id}"><td colspan="${cols.length}">${groupHeadHTML(g)}</td></tr>${
+        g.items.length ? g.items.map((i) => row(i, g.id)).join("")
+          : `<tr class="group-empty" data-group="${g.id}"><td colspan="${cols.length}">${GROUP_EMPTY}</td></tr>`}`).join("")
+    : state.items.map((i) => row(i)).join("");
   $("#items-table").classList.toggle("with-snippets", state.items.some((i) => i.match));
   renderCards();
   const queue = state.view.type === "toread";
@@ -736,10 +794,11 @@ function cardMode() {
   return { gallery: "gallery", figures: "list" }[state.density] || null;
 }
 
-function cardHTML(i, mode = cardMode()) {
+function cardHTML(i, mode = cardMode(), gid = null) {
   const authors = authorsShort(i.authors);
   const cited = state.view.type === "mine" && i.cited_by != null ? `${i.cited_by} citation${i.cited_by === 1 ? "" : "s"}` : "";
-  const desk = narrow.matches ? "" : ` draggable="true"${state.selectedIds.has(i.id) ? ' aria-current="true"' : ""}`;
+  const desk = (narrow.matches ? "" : ` draggable="true"${state.selectedIds.has(i.id) ? ' aria-current="true"' : ""}`) +
+    (gid != null ? ` data-group="${gid}"` : "");
   const sel = state.selectedIds.has(i.id) ? " selected" : "";
   const title = esc(i.title) || "(untitled)";
   const snippet = i.match ? `<div class="c-snippet">${highlight(i.match.snippet)}</div>` : "";
@@ -779,7 +838,13 @@ function renderCards() {
   renderDeskSort(mode);
   if (!mode) { box.innerHTML = ""; box.className = "cards"; return; }
   box.className = `cards ${mode}`;
-  box.innerHTML = state.items.map((i) => cardHTML(i, mode)).join("");
+  const groups = itemGroups();
+  box.classList.toggle("grouped", !!groups);
+  box.innerHTML = groups
+    ? groups.map((g) => `<div class="group-head" data-group="${g.id}">${groupHeadHTML(g)}</div>${
+        g.items.length ? g.items.map((i) => cardHTML(i, mode, g.id)).join("")
+          : `<div class="group-empty" data-group="${g.id}">${GROUP_EMPTY}</div>`}`).join("")
+    : state.items.map((i) => cardHTML(i, mode)).join("");
   $$(".view-switch [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mobileView)));
   // Figures are extracted in the background after a PDF arrives: check back for them.
   if (state.items.some((i) => i.figures_status === "pending")) figurePoll = setTimeout(loadItems, 4000);
@@ -912,7 +977,7 @@ $("#items").addEventListener("click", (e) => {
 // one, a plain click selects just that paper. Returns true for a multiple selection.
 function clickItem(e, item) {
   if (e.shiftKey && state.anchor != null) {
-    const ids = state.items.map((i) => i.id);
+    const ids = displayOrder().map((i) => i.id);
     const [a, b] = [ids.indexOf(state.anchor), ids.indexOf(item.id)].sort((x, y) => x - y);
     const range = ids.slice(a, b + 1);
     state.selectedIds = new Set([...(e.metaKey || e.ctrlKey ? state.selectedIds : []), ...range]);
@@ -958,6 +1023,7 @@ $("#items").addEventListener("mouseleave", () => $$("#items tr.hover").forEach((
 function dragItems(e) {
   const el = e.target.closest("[data-id]");
   if (!el) return;
+  startGroupDrag(el.dataset.group ? Number(el.dataset.group) : null);
   const id = Number(el.dataset.id);
   const ids = state.selectedIds.has(id) && state.selectedIds.size > 1 ? [...state.selectedIds] : [id];
   e.dataTransfer.setData("text/x-bubo-item", String(ids[0]));
@@ -972,6 +1038,128 @@ function dragItems(e) {
 }
 $("#items").addEventListener("dragstart", dragItems);
 $("#cards").addEventListener("dragstart", dragItems);
+// On the document: the dragged row may have been redrawn in the meantime.
+document.addEventListener("dragend", endGroupDrag);
+
+// --------------------------------------------------------------------------
+// Moving papers between subcollections. A paper dragged out of a group and dropped on
+// another group (its heading, its papers or, in the gallery, its folder in the dock) or on
+// a collection in the sidebar moves there; with Shift held it is copied instead.
+// --------------------------------------------------------------------------
+const drag = { from: null, over: null, dock: null };
+
+function startGroupDrag(from) {
+  drag.from = from;
+  // The gallery gets a dock of folders, one per group, at the bottom of the list. Built a
+  // moment later: changing the page as a drag starts can cancel it in some browsers.
+  if (from == null || cardMode() !== "gallery" || narrow.matches) return;
+  setTimeout(() => { if (drag.from === from) showFolderDock(from); }, 0);
+}
+
+function endGroupDrag() {
+  drag.from = null;
+  markDropGroup(null);
+  drag.dock?.remove();
+  drag.dock = null;
+}
+
+function markDropGroup(gid, copy = false) {
+  if (drag.over === gid && drag.copy === copy) return;
+  drag.over = gid; drag.copy = copy;
+  $$(".drop-group").forEach((el) => el.classList.remove("drop-group", "drop-copy"));
+  if (gid == null) return;
+  $$(`#items [data-group="${gid}"], #cards [data-group="${gid}"], .folder-dock [data-group="${gid}"]`)
+    .forEach((el) => el.classList.add("drop-group", ...(copy ? ["drop-copy"] : [])));
+  $$(".folder-dock [data-group] .f-action").forEach((el) => { el.textContent = copy ? "Copy here" : "Move here"; });
+}
+
+// The group under the pointer that papers can be dropped on, if any.
+function dropGroup(e) {
+  if (drag.from == null || !isItemDrag(e)) return null;
+  const gid = Number(e.target.closest("[data-group]")?.dataset.group);
+  return gid && gid !== drag.from ? gid : null;
+}
+
+function onGroupDragOver(e) {
+  const gid = dropGroup(e);
+  if (gid == null) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = e.shiftKey ? "copy" : "move";
+  markDropGroup(gid, e.shiftKey);
+}
+
+function onGroupDrop(e) {
+  const gid = dropGroup(e);
+  if (gid == null) return;
+  e.preventDefault();
+  e.stopPropagation();
+  fileItems(draggedItemIds(e), gid, { from: drag.from, copy: e.shiftKey });
+  endGroupDrag();
+}
+// Anywhere that is not a group: nothing is highlighted.
+document.addEventListener("dragover", (e) => {
+  if (drag.from != null && dropGroup(e) == null) markDropGroup(null);
+});
+for (const box of [$("#items"), $("#cards")]) {
+  box.addEventListener("dragover", onGroupDragOver);
+  box.addEventListener("drop", onGroupDrop);
+}
+
+function showFolderDock(from) {
+  const groups = itemGroups();
+  if (!groups || groups.length < 2) return;
+  const wrap = $(".table-wrap").getBoundingClientRect();
+  const dock = document.createElement("div");
+  dock.className = "folder-dock";
+  dock.style.left = `${wrap.left}px`;
+  dock.style.width = `${wrap.width}px`;
+  dock.innerHTML = `<div class="fd-hint">Drop on a folder to move · hold <kbd>Shift</kbd> to copy</div>
+    <div class="fd-folders">${groups.map((g) => {
+      const here = g.id === from;
+      return `<div class="folder${here ? " here" : ""}"${here ? "" : ` data-group="${g.id}"`}>
+        <div class="f-art" aria-hidden="true"><span class="f-back"></span><span class="f-paper"></span>
+          <span class="f-paper f-paper2"></span><span class="f-front"><span class="f-count">${g.items.length || ""}</span></span></div>
+        <div class="f-name" title="${esc([...g.path, g.name].join(" / "))}">${esc(g.depth ? g.name : `“${g.name}” itself`)}</div>
+        <div class="f-action">${here ? "Dragged from here" : "Move here"}</div>
+      </div>`;
+    }).join("")}</div>`;
+  dock.addEventListener("dragover", onGroupDragOver);
+  dock.addEventListener("drop", onGroupDrop);
+  document.body.appendChild(dock);
+  drag.dock = dock;
+  requestAnimationFrame(() => dock.classList.add("shown"));
+}
+
+// Puts papers in a collection: moved out of `from` (the group they were dragged from), or
+// copied, keeping them where they were too.
+async function fileItems(ids, to, { from = null, copy = false } = {}) {
+  if (!ids.length) return;
+  const target = state.collections.find((c) => c.id === to);
+  try {
+    await api(`/api/collections/${to}/items`, { json: { item_ids: ids } });
+    let moved = 0;
+    if (!copy && from != null) {
+      // Several selected papers can come from different groups: each leaves the group it
+      // was dragged from or, if it is not there, the only group of this view it is in.
+      const inView = new Set((itemGroups() || []).map((g) => g.id));
+      const removals = [];
+      for (const id of ids) {
+        const item = state.items.find((i) => i.id === id);
+        if (!item) continue;
+        const others = item.collections.filter((c) => inView.has(c) && c !== to);
+        const src = item.collections.includes(from) ? from : others.length === 1 ? others[0] : null;
+        if (src != null && src !== to) {
+          removals.push(api(`/api/collections/${src}/items/${id}`, { method: "DELETE" }));
+          moved++;
+        }
+      }
+      await Promise.all(removals);
+    }
+    const what = ids.length > 1 ? `${ids.length} papers` : "Paper";
+    toast(`${what} ${moved ? "moved" : "copied"} to “${target?.name || "collection"}”`);
+  } catch (err) { toast(err.message, true); }
+  refresh();
+}
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 $("#search-hint").textContent = IS_MAC ? "⌘K" : "Ctrl K";
@@ -987,13 +1175,14 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.target.closest(".menu, .menu-wrap")) return; // the menu handles its own keys
   if (e.target.matches("input, textarea, select")) return;
-  const idx = state.items.findIndex((i) => i.id === state.selected);
+  const order = displayOrder();
+  const idx = order.findIndex((i) => i.id === state.selected);
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    const next = state.items[Math.max(0, Math.min(state.items.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)))];
+    const next = order[Math.max(0, Math.min(order.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)))];
     if (next) select(next);
-  } else if (e.key === "Enter" && idx >= 0 && state.items[idx].has_file) {
-    openViewer(state.items[idx]);
+  } else if (e.key === "Enter" && idx >= 0 && order[idx].has_file) {
+    openViewer(order[idx]);
   } else if (e.key === "/") {
     e.preventDefault(); $("#search").focus();
   } else if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey) && state.items.length) {

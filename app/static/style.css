@@ -1470,3 +1470,80 @@ body.works-view .list-tools { display: none; }
 .hm-cites { font-size: 12.5px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; }
 .hm-cites a { color: var(--accent-strong); text-decoration: none; }
 .hm-cites a:hover { text-decoration: underline; }
+
+/* ==========================================================================
+   A collection with its subcollections: one group per collection, under a divider
+   ========================================================================== */
+.group-row td { padding: 16px 10px 6px;
+  border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
+tbody .group-row:hover, tbody .group-empty:hover { background: none; }
+.group-row td, .group-head { font-size: 13px; }
+.group-row td > *, .group-head > * { vertical-align: middle; }
+.g-icon { display: inline-flex; color: var(--accent-strong); margin-right: 6px; line-height: 0; }
+.g-icon .icon { width: 16px; height: 16px; }
+.g-parent { color: var(--muted); }
+.g-name b { font-weight: 650; }
+.g-count { margin-left: 8px; font-size: 12px; }
+.group-empty td { padding: 10px 10px 14px; font-size: 12.5px; white-space: normal; }
+.group-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 0; padding: 10px 2px 6px;
+  border-bottom: 1px solid var(--border-strong); }
+.cards.list .group-head { padding: 14px 14px 6px; }
+.group-head + .m-row { border-top: none; }
+.group-head:not(:first-child) { margin-top: 10px; }
+.cards .group-empty { grid-column: 1 / -1; padding: 6px 2px 4px; font-size: 12.5px; }
+.cards.list .group-empty { padding: 8px 14px 12px; }
+/* The gallery: each group opens with a folder, its tab and its name. */
+.cards.gallery.grouped .group-head { border-bottom: none; padding: 0; margin-top: 6px; }
+.cards.gallery.grouped .group-head:not(:first-child) { margin-top: 18px; }
+.cards.gallery.grouped .group-head .g-icon { width: 34px; height: 26px; margin-right: 10px; position: relative;
+  border-radius: 3px 5px 5px 5px; background: var(--accent); color: transparent; }
+.cards.gallery.grouped .group-head .g-icon::before { content: ""; position: absolute; left: 0; top: -5px; width: 14px; height: 7px;
+  border-radius: 3px 4px 0 0; background: var(--accent); }
+.cards.gallery.grouped .group-head .g-icon .icon { display: none; }
+.cards.gallery.grouped .group-head .g-name { font-size: 15px; }
+.cards.gallery.grouped .group-empty { border: 1.5px dashed var(--border-strong); border-radius: 10px; padding: 22px 14px;
+  text-align: center; }
+
+/* A group papers can be dropped on. */
+.group-row.drop-group td, .group-head.drop-group { box-shadow: inset 0 -2px 0 var(--accent); color: var(--accent-strong); }
+tr.drop-group:not(.group-row) { background: var(--accent-subtle); }
+.card.drop-group { background: var(--accent-subtle); }
+.group-empty.drop-group { border-color: var(--accent) !important; background: var(--accent-subtle); }
+.group-head.drop-group .g-name b::after, .group-row.drop-group .g-name b::after {
+  content: " — move here"; font-weight: 500; color: var(--accent-strong); }
+.group-head.drop-copy .g-name b::after, .group-row.drop-copy .g-name b::after { content: " — copy here"; }
+
+/* The gallery's dock of folders, shown while papers are dragged. */
+.folder-dock { position: fixed; bottom: 0; z-index: 40; padding: 10px 16px 16px; pointer-events: auto;
+  background: linear-gradient(to top, var(--panel) 70%, transparent); transform: translateY(100%);
+  transition: transform .18s ease-out; }
+.folder-dock.shown { transform: none; }
+.fd-hint { text-align: center; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.fd-hint kbd { font: inherit; font-weight: 600; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.fd-folders { display: flex; justify-content: center; gap: 14px; overflow-x: auto; padding: 18px 4px 2px; }
+.folder { flex: 0 0 112px; display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 6px 4px 8px; border-radius: 12px; transition: background .12s; }
+.folder.here { opacity: .45; }
+.f-art { position: relative; width: 84px; height: 62px; perspective: 260px; }
+.f-back { position: absolute; inset: 6px 0 0; border-radius: 4px 8px 8px 8px; background: color-mix(in srgb, var(--accent) 78%, #000); }
+.f-back::before { content: ""; position: absolute; left: 0; top: -7px; width: 32px; height: 9px;
+  border-radius: 4px 6px 0 0; background: inherit; }
+.f-paper { position: absolute; left: 12px; right: 12px; top: 2px; bottom: 8px; border-radius: 3px; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .08); transition: transform .18s ease-out; }
+.f-paper2 { left: 18px; right: 8px; top: 6px; transform: rotate(4deg); }
+.f-front { position: absolute; inset: 16px 0 0; border-radius: 6px 6px 8px 8px; background: var(--accent);
+  transform-origin: bottom center; transition: transform .18s ease-out; display: flex; align-items: center;
+  justify-content: center; box-shadow: 0 -1px 0 rgba(255, 255, 255, .35) inset; }
+.f-count { font-weight: 700; font-size: 13px; color: var(--on-accent); }
+.f-name { margin-top: 8px; font-size: 12.5px; font-weight: 600; max-width: 100%; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; }
+.f-action { font-size: 11.5px; color: var(--muted); height: 15px; }
+.folder[data-group] .f-action { visibility: hidden; }
+.folder.drop-group { background: var(--accent-subtle); }
+.folder.drop-group .f-front { transform: rotateX(-38deg); }
+.folder.drop-group .f-paper { transform: translateY(-14px); }
+.folder.drop-group .f-paper2 { transform: translateY(-20px) rotate(6deg); }
+.folder.drop-group .f-action { visibility: visible; color: var(--accent-strong); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .folder-dock, .f-front, .f-paper { transition: none; }
+}
